@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>معاينة القفازات - جمع بيانات الإشارات</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap');
+        body { font-family: 'Cairo', sans-serif; }
+        .finger-card { transition: all 0.3s ease; }
+        .finger-card:hover { transform: translateY(-4px); box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.2); }
+        canvas { filter: drop-shadow(0 25px 25px rgb(59 130 246 / 0.3)); }
+    </style>
+</head>
+<body class="bg-gray-950 text-white min-h-screen">
+
+<div class="max-w-7xl mx-auto p-8">
+    
+    <div class="flex items-center justify-between mb-8">
+        <div class="flex items-center gap-4">
+            <span class="text-6xl">🖐️</span>
+            <div>
+                <h1 class="text-4xl font-bold">جمع بيانات الإشارات</h1>
+                <p class="text-blue-400 text-2xl">ESP32 + حفظ في CSV</p>
+            </div>
+        </div>
+        
+        <div class="flex items-center gap-3 bg-gray-900 px-8 py-4 rounded-3xl border border-gray-700">
+            <div id="connection-dot" class="w-5 h-5 bg-red-500 rounded-full"></div>
+            <span id="connection-status" class="font-bold text-xl">غير متصل</span>
+            <button onclick="connectWebSocket()" class="bg-blue-600 hover:bg-blue-700 px-6 py-2 rounded-2xl">إعادة الاتصال</button>
+        </div>
+    </div>
+
+    <!-- بوكس إدخال الإشارة + حفظ -->
+    <div class="bg-gray-900 rounded-3xl p-6 mb-8 border border-emerald-600">
+        <h2 class="text-2xl font-bold mb-4 flex items-center gap-3">✍️ إدخال الإشارة اللي بتعمليها</h2>
+        <div class="flex gap-4">
+            <input id="sign-name" 
+                   type="text" 
+                   placeholder="اكتبي اسم الإشارة (مثال: مرحبا، شكرا، نعم، أ، ب...)"
+                   class="flex-1 bg-gray-800 border border-gray-700 rounded-2xl px-6 py-4 text-lg focus:outline-none focus:border-emerald-500">
+            
+            <button onclick="saveToCSV()" 
+                    class="bg-emerald-600 hover:bg-emerald-700 px-10 py-4 rounded-2xl font-bold text-lg flex items-center gap-2">
+                💾 حفظ في CSV
+            </button>
+        </div>
+        <p class="text-sm text-gray-400 mt-3">اعملي الإشارة بإيدك → اكتبي اسمها → اضغطي حفظ</p>
+    </div>
+
+    <div class="grid grid-cols-12 gap-8">
+        <!-- اليد المتحركة -->
+        <div class="col-span-12 lg:col-span-7 bg-gray-900 rounded-3xl p-8">
+            <h2 class="text-3xl font-bold mb-6">🖐️ شكل اليد الحية</h2>
+            <div class="flex justify-center bg-black rounded-3xl py-8">
+                <canvas id="hand-canvas" width="620" height="620"></canvas>
+            </div>
+        </div>
+        
+        <!-- قيم الحساسات -->
+        <div class="col-span-12 lg:col-span-5 space-y-6" id="sensors-container"></div>
+    </div>
+
+    <div id="history" class="mt-8 bg-gray-900 rounded-3xl p-6">
+        <h3 class="font-bold mb-3">الإشارات المحفوظة في هذه الجلسة:</h3>
+        <div id="saved-list" class="text-sm text-gray-300"></div>
+    </div>
+</div>
+
+<script>
+    let ws;
+    let sensorValues = [0, 0, 0, 0, 0];
+    let savedData = [];   // لحفظ الإشارات في الجلسة
+
+    const fingerNames = ["الإبهام", "السبابة", "الوسطى", "البنصر", "الخنصر"];
+    const emojis = ["👍", "👆", "🖐️", "✋", "👌"];
+
+    const canvas = document.getElementById("hand-canvas");
+    const ctx = canvas.getContext("2d");
+
+    // غيري الـ IP هنا
+    let wsUrl = "ws://192.168.1.XXX/ws";
+
+    function connectWebSocket() { /* نفس الكود السابق - مش هكرره عشان الطول */ 
+        // ... (انسخي connectWebSocket من الكود السابق)
+        if (ws) ws.close();
+        ws = new WebSocket(wsUrl);
+        ws.onopen = () => {
+            document.getElementById("connection-dot").style.backgroundColor = "#10b981";
+            document.getElementById("connection-status").textContent = "متصل بالـ ESP32";
+            document.getElementById("connection-status").classList.add("text-emerald-400");
+        };
+        ws.onmessage = (event) => {
+            try {
+                const data = JSON.parse(event.data);
+                sensorValues[0] = data.thumb || 0;
+                sensorValues[1] = data.index || 0;
+                sensorValues[2] = data.middle || 0;
+                sensorValues[3] = data.ring || 0;
+                sensorValues[4] = data.pinky || 0;
+                updateUI();
+            } catch(e) {}
+        };
+        ws.onclose = () => {
+            document.getElementById("connection-dot").style.backgroundColor = "#ef4444";
+            document.getElementById("connection-status").textContent = "انقطع الاتصال";
+            setTimeout(connectWebSocket, 3000);
+        };
+    }
+
+    function updateUI() {
+        let html = '';
+        for (let i = 0; i < 5; i++) {
+            const val = Math.floor(sensorValues[i]);
+            const percent = Math.min(100, Math.max(0, Math.round((val / 4095) * 100)));
+            const angle = Math.round((val / 4095) * 90);
+
+            html += `<div class="finger-card bg-gray-900 rounded-3xl p-6"> ... نفس الكود السابق ... </div>`;
+        }
+        document.getElementById("sensors-container").innerHTML = html;
+        drawHand();
+    }
+
+    function drawHand() { /* نفس دالة الرسم السابقة */ 
+        // ... (انسخيها من الكود السابق)
+    }
+
+    // دالة حفظ في CSV
+    function saveToCSV() {
+        const signName = document.getElementById("sign-name").value.trim();
+        if (!signName) {
+            alert("اكتبي اسم الإشارة أولاً!");
+            return;
+        }
+
+        const row = [
+            new Date().toISOString(),
+            signName,
+            sensorValues[0],
+            sensorValues[1],
+            sensorValues[2],
+            sensorValues[3],
+            sensorValues[4]
+        ];
+
+        savedData.push(row);
+
+        // تحديث قائمة الجلسة
+        let listHTML = savedData.map((r, i) => 
+            `<div class="flex justify-between py-2 border-b border-gray-700">
+                <span>${i+1}. ${r[1]}</span>
+                <span class="text-emerald-400">${r[2]}, ${r[3]}, ${r[4]}, ${r[5]}, ${r[6]}</span>
+            </div>`
+        ).join('');
+        document.getElementById("saved-list").innerHTML = listHTML;
+
+        // تنزيل الملف CSV
+        let csvContent = "data:text/csv;charset=utf-8," 
+            + "Timestamp,Sign,Thumb,Index,Middle,Ring,Pinky\n"
+            + savedData.map(e => e.join(",")).join("\n");
+
+        const encodedUri = encodeURI(csvContent);
+        const link = document.createElement("a");
+        link.setAttribute("href", encodedUri);
+        link.setAttribute("download", "sign_language_dataset.csv");
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+
+        alert(`✅ تم حفظ الإشارة "${signName}" بنجاح!`);
+        document.getElementById("sign-name").value = "";   // تنظيف الحقل
+    }
+
+    window.onload = () => {
+        connectWebSocket();
+    };
+</script>
+</body>
+</html>
